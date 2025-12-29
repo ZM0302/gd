@@ -1,0 +1,144 @@
+{
+  "export_info": {
+    "export_time": "2025-12-29T15:11:12.845136",
+    "total_records": 15,
+    "data_source": "ski_monitoring_system"
+  },
+  "data": [
+    {
+      "id": 34,
+      "device_name": "1#蒸发冷",
+      "consumption_date": "2025-12-29",
+      "daily_energy": 0.0,
+      "is_holiday": false,
+      "created_at": "2025-12-29T14:50:13",
+      "updated_at": "2025-12-29T14:50:14"
+    },
+    {
+      "id": 35,
+      "device_name": "2#蒸发冷",
+      "consumption_date": "2025-12-29",
+      "daily_energy": 0.0,
+      "is_holiday": false,
+      "created_at": "2025-12-29T14:50:15",
+      "updated_at": "2025-12-29T14:50:16"
+    },
+    {
+      "id": 36,
+      "device_name": "3#蒸发冷",
+      "consumption_date": "2025-12-29",
+      "daily_energy": 1100.3,
+      "is_holiday": false,
+      "created_at": "2025-12-29T14:50:17",
+      "updated_at": "2025-12-29T14:50:19"
+    },
+    {
+      "id": 37,
+      "device_name": "4#蒸发冷",
+      "consumption_date": "2025-12-29",
+      "daily_energy": 0.0,
+      "is_holiday": false,
+      "created_at": "2025-12-29T14:50:19",
+      "updated_at": "2025-12-29T14:50:22"
+    },
+    {
+      "id": 38,
+      "device_name": "5#蒸发冷",
+      "consumption_date": "2025-12-29",
+      "daily_energy": 646.081,
+      "is_holiday": false,
+      "created_at": "2025-12-29T14:50:21",
+      "updated_at": "2025-12-29T14:50:23"
+    },
+    {
+      "id": 33,
+      "device_name": "P13-P16高区造雪水泵",
+      "consumption_date": "2025-12-29",
+      "daily_energy": 272.691,
+      "is_holiday": false,
+      "created_at": "2025-12-29T14:31:13",
+      "updated_at": "2025-12-29T14:31:14"
+    },
+    {
+      "id": 31,
+      "device_name": "P37-P40冷乙二醇循环泵",
+      "consumption_date": "2025-12-29",
+      "daily_energy": 0.0,
+      "is_holiday": false,
+      "created_at": "2025-12-29T14:31:08",
+      "updated_at": "2025-12-29T14:31:09"
+    },
+    {
+      "id": 32,
+      "device_name": "P41-P43冷冻水循环泵",
+      "consumption_date": "2025-12-29",
+      "daily_energy": 1031.29,
+      "is_holiday": false,
+      "created_at": "2025-12-29T14:31:11",
+      "updated_at": "2025-12-29T14:31:11"
+    },
+    {
+      "id": 29,
+      "device_name": "P5-P8冷乙二醇循环泵",
+      "consumption_date": "2025-12-29",
+      "daily_energy": 4001.09,
+      "is_holiday": false,
+      "created_at": "2025-12-29T14:31:03",
+      "updated_at": "2025-12-29T14:31:03"
+    },
+    {
+      "id": 30,
+      "device_name": "P9-P12热乙二醇循环泵",
+      "consumption_date": "2025-12-29",
+      "daily_energy": 524.84,
+      "is_holiday": false,
+      "created_at": "2025-12-29T14:31:06",
+      "updated_at": "2025-12-29T14:31:07"
+    },
+    {
+      "id": 39,
+      "device_name": "制冷主机1",
+      "consumption_date": "2025-12-29",
+      "daily_energy": 35.5086,
+      "is_holiday": false,
+      "created_at": "2025-12-29T15:09:50",
+      "updated_at": "2025-12-29T15:09:50"
+    },
+    {
+      "id": 40,
+      "device_name": "制冷主机2",
+      "consumption_date": "2025-12-29",
+      "daily_energy": 43.9585,
+      "is_holiday": false,
+      "created_at": "2025-12-29T15:09:54",
+      "updated_at": "2025-12-29T15:09:54"
+    },
+    {
+      "id": 41,
+      "device_name": "制冷主机3",
+      "consumption_date": "2025-12-29",
+      "daily_energy": 13451.9,
+      "is_holiday": false,
+      "created_at": "2025-12-29T15:09:59",
+      "updated_at": "2025-12-29T15:09:59"
+    },
+    {
+      "id": 42,
+      "device_name": "制冷主机4",
+      "consumption_date": "2025-12-29",
+      "daily_energy": 129.764,
+      "is_holiday": false,
+      "created_at": "2025-12-29T15:10:04",
+      "updated_at": "2025-12-29T15:10:04"
+    },
+    {
+      "id": 43,
+      "device_name": "制冷主机5",
+      "consumption_date": "2025-12-29",
+      "daily_energy": 14455.7,
+      "is_holiday": false,
+      "created_at": "2025-12-29T15:10:08",
+      "updated_at": "2025-12-29T15:10:08"
+    }
+  ]
+}
