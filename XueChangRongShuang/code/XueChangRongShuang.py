@@ -10,7 +10,6 @@ from typing import Tuple, List, Dict
 from datetime import datetime, timedelta
 import os
 import json
-
 import numpy as np
 import pandas as pd
 import torch
@@ -858,39 +857,52 @@ def analyze_strategy(policy, env, data):
     """分析节能策略"""
     device = next(policy.parameters()).device
     policy.eval()
-    
+
     strategy_log = []
     state = env.reset()
     done = False
-    
+
     scenario_names = ['制冷主机', '蒸发冷', '循环泵', '造雪系统']
-    energy_level_names = ['无节能', '轻度节能', '中度节能', '重度节能', '极重度节能']
-    
+    energy_level_names = ['无节能', '轻度节能(10%)', '中度节能(20%)', '重度节能(30%)', '极重度节能(40%)']
+
     with torch.no_grad():
         while not done:
             state_tensor = torch.as_tensor(state, dtype=torch.float32, device=device)
             logits, _ = policy.forward(state_tensor)
-            action = torch.argmax(logits).item()
-            
-            scenario = action // 5
-            energy_level = action % 5
-            
+
+            # 获取所有20个动作的概率
+            probs = torch.softmax(logits, dim=-1)
+
             if env.current_step < len(data):
                 row = data.iloc[env.current_step]
-                strategy_log.append({
-                    'date': row['date'],
-                    'is_holiday': row['is_holiday'],
-                    'scenario': scenario_names[scenario],
-                    'energy_level': energy_level_names[energy_level],
-                    'total_energy': row['total_energy'],
-                    'chiller_hosts': row.get('chiller_hosts', row.get('cooling_room1', 0)),
-                    'evaporative_cooling': row.get('evaporative_cooling', row.get('ice_storage', 0)),
-                    'circulation_pumps': row.get('circulation_pumps', row.get('cooling_room2', 0)),
-                    'snowmaking': row.get('snowmaking', 0),
-                })
-            
+
+                # 为每个场景选择最优的节能策略
+                for scenario_idx, scenario_name in enumerate(scenario_names):
+                    # 获取该场景的所有动作（5个节能级别）
+                    scenario_actions = [scenario_idx * 5 + level for level in range(5)]
+                    scenario_probs = probs[scenario_actions]
+
+                    # 选择概率最高的节能级别
+                    best_level_idx = torch.argmax(scenario_probs).item()
+                    best_action_idx = scenario_actions[best_level_idx]
+
+                    strategy_log.append({
+                        'date': row['date'],
+                        'is_holiday': row['is_holiday'],
+                        'scenario': scenario_name,
+                        'energy_level': energy_level_names[best_level_idx],
+                        'action_prob': scenario_probs[best_level_idx].item(),
+                        'total_energy': row['total_energy'],
+                        'chiller_hosts': row.get('chiller_hosts', row.get('cooling_room1', 0)),
+                        'evaporative_cooling': row.get('evaporative_cooling', row.get('ice_storage', 0)),
+                        'circulation_pumps': row.get('circulation_pumps', row.get('cooling_room2', 0)),
+                        'snowmaking': row.get('snowmaking', 0),
+                    })
+
+            # 使用原始的最优动作更新环境状态
+            action = torch.argmax(logits).item()
             state, _, done, _ = env.step(action)
-    
+
     return pd.DataFrame(strategy_log)
 
 
@@ -1002,8 +1014,99 @@ def visualize_results(data, strategy_df, save_dir='results'):
     plt.close('all')
 
 
+def _extract_device_info_from_json(json_file_path: str):
+    """从JSON文件中提取唯一设备信息（按设备名去重）
+    
+    Args:
+        json_file_path: JSON文件路径
+        
+    Returns:
+        device_info字典，包含每个类别的唯一设备列表和统计信息
+    """
+    device_info = {
+        'chiller_hosts': {
+            'devices': ['制冷主机1', '制冷主机2', '制冷主机3', '制冷主机4', '制冷主机5'],
+            'count': 0,
+            'names': [],
+            'historical_data': {}  # 存储每个设备的历史能耗数据
+        },
+        'evaporative_cooling': {
+            'devices': ['1#蒸发冷', '2#蒸发冷', '3#蒸发冷', '4#蒸发冷', '5#蒸发冷'],
+            'count': 0,
+            'names': [],
+            'historical_data': {}
+        },
+        'circulation_pumps': {
+            'devices': ['P5-P8冷乙二醇循环泵', 'P9-P12热乙二醇循环泵', 
+                       'P37-P40冷乙二醇循环泵', 'P41-P43冷冻水循环泵'],
+            'count': 0,
+            'names': [],
+            'historical_data': {}
+        },
+        'snowmaking': {
+            'devices': ['P13-P16高区造雪水泵'],
+            'count': 0,
+            'names': [],
+            'historical_data': {}
+        }
+    }
+    
+    try:
+        with open(json_file_path, 'r', encoding='utf-8') as f:
+            raw_data = json.load(f)
+        
+        device_records = raw_data.get('data', [])
+        
+        # 提取唯一设备名（去重）
+        unique_devices = {}
+        for record in device_records:
+            device_name = record.get('device_name', '')
+            daily_energy = float(record.get('daily_energy', 0.0))
+            date_str = record.get('consumption_date', '')
+            
+            if device_name:
+                if device_name not in unique_devices:
+                    unique_devices[device_name] = {
+                        'energies': [],
+                        'dates': [],
+                        'total_energy': 0.0,
+                        'active_days': 0  # 能耗>0的天数
+                    }
+                unique_devices[device_name]['energies'].append(daily_energy)
+                unique_devices[device_name]['dates'].append(date_str)
+                unique_devices[device_name]['total_energy'] += daily_energy
+                if daily_energy > 0:
+                    unique_devices[device_name]['active_days'] += 1
+        
+        # 按类别分类设备
+        for category in device_info:
+            category_devices = []
+            for device_name in unique_devices.keys():
+                # 检查设备名是否属于当前类别
+                if any(keyword in device_name for keyword in device_info[category]['devices']):
+                    category_devices.append(device_name)
+                    # 存储历史数据
+                    device_info[category]['historical_data'][device_name] = {
+                        'total_energy': unique_devices[device_name]['total_energy'],
+                        'avg_energy': unique_devices[device_name]['total_energy'] / len(unique_devices[device_name]['energies']) if unique_devices[device_name]['energies'] else 0,
+                        'max_energy': max(unique_devices[device_name]['energies']) if unique_devices[device_name]['energies'] else 0,
+                        'min_energy': min(unique_devices[device_name]['energies']) if unique_devices[device_name]['energies'] else 0,
+                        'active_days': unique_devices[device_name]['active_days'],
+                        'total_days': len(unique_devices[device_name]['energies']),
+                        'active_ratio': unique_devices[device_name]['active_days'] / len(unique_devices[device_name]['energies']) if unique_devices[device_name]['energies'] else 0
+                    }
+            
+            device_info[category]['names'] = sorted(category_devices)
+            device_info[category]['count'] = len(category_devices)
+    
+    except Exception as e:
+        print(f"[警告] 无法从JSON文件提取设备信息: {e}")
+    
+    return device_info
+
+
 def _extract_device_info_from_data(data):
-    """从数据中提取设备信息"""
+    """从数据中提取设备信息（兼容旧版本）"""
     device_info = {
         'chiller_hosts': {
             'devices': ['制冷主机1', '制冷主机2', '制冷主机3', '制冷主机4', '制冷主机5'],
@@ -1057,37 +1160,16 @@ def generate_energy_saving_report(strategy_df, data, save_dir='results', data_fi
     """
     os.makedirs(save_dir, exist_ok=True)
     
-    # 提取设备信息
-    device_info = _extract_device_info_from_data(data)
-    
-    # 如果提供了数据文件，尝试从中提取更详细的设备信息
+    # 优先从JSON文件提取唯一设备信息（按设备名去重）
     if data_file and os.path.exists(data_file):
         try:
-            with open(data_file, 'r', encoding='utf-8') as f:
-                raw_data = json.load(f)
-            device_records = raw_data.get('data', [])
-            if device_records:
-                # 提取实际设备名称
-                all_device_names = [r.get('device_name', '') for r in device_records]
-                device_energies = {r.get('device_name', ''): float(r.get('daily_energy', 0)) 
-                                 for r in device_records}
-                
-                # 更新设备信息
-                for category in device_info:
-                    category_devices = [
-                        name for name in all_device_names 
-                        if any(d in name for d in device_info[category]['devices'])
-                    ]
-                    if category_devices:
-                        device_info[category]['names'] = category_devices
-                        device_info[category]['count'] = len(category_devices)
-                        # 添加能耗信息
-                        device_info[category]['energies'] = {
-                            name: device_energies.get(name, 0) 
-                            for name in category_devices
-                        }
+            device_info = _extract_device_info_from_json(data_file)
+            print(f"[OK] 已从JSON文件提取唯一设备信息")
         except Exception as e:
-            print(f"[警告] 无法从数据文件提取设备信息: {e}")
+            print(f"[警告] 无法从JSON文件提取设备信息: {e}，使用备用方法")
+            device_info = _extract_device_info_from_data(data)
+    else:
+        device_info = _extract_device_info_from_data(data)
     
     report_path = f'{save_dir}/节能策略报告.txt'
     with open(report_path, 'w', encoding='utf-8') as f:
@@ -1155,24 +1237,44 @@ def generate_energy_saving_report(strategy_df, data, save_dir='results', data_fi
                 pump_records = len([r for r in device_records 
                                   if any(d in r.get('device_name', '') 
                                         for d in device_info['circulation_pumps']['devices'])])
-                snow_records = len([r for r in device_records 
-                                  if any(d in r.get('device_name', '') 
+                snow_records = len([r for r in device_records
+                                  if any(d in r.get('device_name', '')
                                         for d in device_info['snowmaking']['devices'])])
                 
-                f.write(f"制冷主机系统: {device_info['chiller_hosts']['count']}台设备, {chiller_records}条数据记录\n")
-                if device_info['chiller_hosts']['names']:
-                    f.write(f"  设备列表: {', '.join(device_info['chiller_hosts']['names'])}\n")
-                f.write(f"蒸发冷系统: {device_info['evaporative_cooling']['count']}台设备, {evaporative_records}条数据记录\n")
-                if device_info['evaporative_cooling']['names']:
-                    f.write(f"  设备列表: {', '.join(device_info['evaporative_cooling']['names'])}\n")
-                f.write(f"循环泵系统: {device_info['circulation_pumps']['count']}台设备, {pump_records}条数据记录\n")
-                if device_info['circulation_pumps']['names']:
-                    f.write(f"  设备列表: {', '.join(device_info['circulation_pumps']['names'])}\n")
-                f.write(f"造雪系统: {device_info['snowmaking']['count']}台设备, {snow_records}条数据记录\n")
-                if device_info['snowmaking']['names']:
-                    f.write(f"  设备列表: {', '.join(device_info['snowmaking']['names'])}\n")
+                # 统计唯一设备数量（按设备名去重）
+                unique_chiller_devices = set()
+                unique_evaporative_devices = set()
+                unique_pump_devices = set()
+                unique_snow_devices = set()
+                
+                for r in device_records:
+                    device_name = r.get('device_name', '')
+                    if any(d in device_name for d in device_info['chiller_hosts']['devices']):
+                        unique_chiller_devices.add(device_name)
+                    elif any(d in device_name for d in device_info['evaporative_cooling']['devices']):
+                        unique_evaporative_devices.add(device_name)
+                    elif any(d in device_name for d in device_info['circulation_pumps']['devices']):
+                        unique_pump_devices.add(device_name)
+                    elif any(d in device_name for d in device_info['snowmaking']['devices']):
+                        unique_snow_devices.add(device_name)
+                
+                f.write(f"制冷主机系统: {len(unique_chiller_devices)}台设备, {chiller_records}条数据记录（每台设备365条）\n")
+                if unique_chiller_devices:
+                    f.write(f"  设备列表: {', '.join(sorted(unique_chiller_devices))}\n")
+                f.write(f"蒸发冷系统: {len(unique_evaporative_devices)}台设备, {evaporative_records}条数据记录（每台设备365条）\n")
+                if unique_evaporative_devices:
+                    f.write(f"  设备列表: {', '.join(sorted(unique_evaporative_devices))}\n")
+                f.write(f"循环泵系统: {len(unique_pump_devices)}台设备, {pump_records}条数据记录（每台设备365条）\n")
+                if unique_pump_devices:
+                    f.write(f"  设备列表: {', '.join(sorted(unique_pump_devices))}\n")
+                f.write(f"造雪系统: {len(unique_snow_devices)}台设备, {snow_records}条数据记录（每台设备365条）\n")
+                if unique_snow_devices:
+                    f.write(f"  设备列表: {', '.join(sorted(unique_snow_devices))}\n")
+                
+                total_unique_devices = len(unique_chiller_devices) + len(unique_evaporative_devices) + len(unique_pump_devices) + len(unique_snow_devices)
                 total_device_records = chiller_records + evaporative_records + pump_records + snow_records
-                f.write(f"\n总数据记录数: {total_device_records}条（{len(data)}天 × {device_info['chiller_hosts']['count'] + device_info['evaporative_cooling']['count'] + device_info['circulation_pumps']['count'] + device_info['snowmaking']['count']}台设备）\n")
+                f.write(f"\n总设备数量: {total_unique_devices}台设备\n")
+                f.write(f"总数据记录数: {total_device_records}条（{len(data)}天 × {total_unique_devices}台设备 = {len(data) * total_unique_devices}条，实际{total_device_records}条）\n")
             except Exception as e:
                 f.write(f"[警告] 无法统计详细数据记录数: {e}\n")
                 f.write(f"制冷主机系统: {device_info['chiller_hosts']['count']}台设备\n")
@@ -1225,125 +1327,249 @@ def generate_energy_saving_report(strategy_df, data, save_dir='results', data_fi
                         percentage = count / len(holiday_strategies) * 100
                         f.write(f"  - {level_name}: {count}次 ({percentage:.1f}%)\n")
             
-            # 具体建议
-            f.write("\n【具体节能建议】\n")
-            f.write("1. 制冷主机系统：工作日期间，建议在非高峰时段实施中度节能(20%)，可显著降低能耗\n")
-            f.write("2. 蒸发冷系统：可在夜间低需求时段实施重度节能(30%)，利用夜间低温优势\n")
-            f.write("3. 循环泵系统：建议根据实际负荷动态调整，在低负荷时段实施中度节能(20%)\n")
-            f.write("4. 造雪系统：在冬季高需求期应谨慎节能，建议不超过中度节能(20%)，确保雪质\n")
-            f.write("5. 节假日期间，由于客流量较大，建议仅实施轻度节能(10%)，确保服务质量\n")
-            f.write("6. 根据季节变化动态调整节能策略，夏季可适当提高节能级别\n")
-            f.write("7. 建议建立能耗监控系统，实时跟踪各设备能耗情况，优化节能策略\n")
+            # 动态策略建议（基于模型预测）
+            f.write("\n【动态节能策略建议】\n")
+            f.write("【策略生成方式】基于PPO模型推理 + 历史数据分析 + 实时优化\n\n")
+
+            # 计算各场景的平均策略倾向
+            for scenario_name in scenario_names:
+                scenario_data = strategy_df[strategy_df['scenario'] == scenario_name]
+
+                if len(scenario_data) > 0:
+                    # 计算策略分布
+                    level_counts = scenario_data['energy_level'].value_counts()
+
+                    # 找到最常用的策略
+                    most_common_level = level_counts.index[0]
+                    most_common_count = level_counts.iloc[0]
+                    most_common_ratio = most_common_count / len(scenario_data)
+
+                    f.write(f"{scenario_name}策略分析：\n")
+                    f.write(f"   - 推荐策略：{most_common_level}（使用率：{most_common_ratio:.1f}）\n")
+
+                    # 基于使用率给出动态建议
+                    if most_common_ratio > 0.7:
+                        f.write("   - 评估：策略高度一致，适合标准化执行\n")
+                    elif most_common_ratio > 0.5:
+                        f.write("   - 评估：策略相对稳定，可根据实时条件微调\n")
+                    else:
+                        f.write("   - 评估：策略多样化，建议结合实时数据动态调整\n")
+
+                    # 分析历史数据给出设备建议
+                    if scenario_name == '制冷主机' and 'historical_data' in device_info['chiller_hosts']:
+                        hist_data = device_info['chiller_hosts']['historical_data']
+                        active_devices = [name for name, stats in hist_data.items() if stats['active_ratio'] > 0.5]
+                        if len(active_devices) > 1:
+                            f.write(f"   - 最少设备建议：优先开启 {len(active_devices)} 台主要设备\n")
+                        else:
+                            f.write("   - 最少设备建议：1台设备即可满足基本需求\n")
+
+                    elif scenario_name == '蒸发冷' and 'historical_data' in device_info['evaporative_cooling']:
+                        hist_data = device_info['evaporative_cooling']['historical_data']
+                        low_active_devices = [name for name, stats in hist_data.items() if stats['active_ratio'] < 0.3]
+                        if low_active_devices:
+                            f.write(f"   - 优化建议：{len(low_active_devices)} 台设备活跃度低，可考虑关闭\n")
+
+                    f.write("\n")
         else:
-            # 即使没有策略数据，也提供基础建议
-            f.write("\n【基础节能建议】\n")
+            # 即使没有策略数据，也提供基础建议（强调最少设备原则）
+            f.write("\n【基础节能建议（基于最少设备原则）】\n")
             f.write("（注：由于数据量不足，未进行PPO训练。以下为基础建议）\n")
-            f.write("1. 制冷主机系统：工作日期间，建议在非高峰时段实施中度节能(20%)\n")
-            f.write("2. 蒸发冷系统：可在夜间低需求时段实施重度节能(30%)\n")
-            f.write("3. 循环泵系统：建议根据实际负荷动态调整，在低负荷时段实施中度节能(20%)\n")
-            f.write("4. 造雪系统：在冬季高需求期应谨慎节能，建议不超过中度节能(20%)\n")
-            f.write("5. 节假日期间，建议仅实施轻度节能(10%)，确保服务质量\n")
+            f.write("【核心目标】尽可能开启最少的设备，达到雪场内温度条件要求\n\n")
+            f.write("1. 制冷主机系统：工作日期间，优先开启1-2台设备，在非高峰时段实施中度节能(20%)\n")
+            f.write("2. 蒸发冷系统：优先开启1-2台设备，可在夜间低需求时段实施重度节能(30%)\n")
+            f.write("3. 循环泵系统：优先运行主泵，根据实际负荷动态调整，在低负荷时段实施中度节能(20%)\n")
+            f.write("4. 造雪系统：1台设备即可满足需求，在冬季高需求期应谨慎节能，建议不超过中度节能(20%)\n")
+            f.write("5. 节假日期间，建议仅实施轻度节能(10%)，但仍遵循最少设备原则，确保服务质量\n")
+            f.write("6. 结合往日正常运行数据，识别最常使用的设备，优先开启这些设备\n")
         
         # 设备开闭策略建议（无论是否有策略数据都显示）
         f.write("\n【设备开闭策略建议】\n")
+        f.write("【策略目标】尽可能开启最少的设备，达到雪场内温度条件要求\n")
+        f.write("【策略依据】基于历史正常运行数据分析，结合往日设备运行模式\n\n")
+        
         f.write("一、制冷主机系统开闭策略：\n")
-        f.write(f"  系统配置：共{device_info['chiller_hosts']['count']}台制冷主机\n")
+        f.write(f"  系统配置：共{device_info['chiller_hosts']['count']}台制冷主机（每台设备有365条历史数据记录）\n")
         if device_info['chiller_hosts']['names']:
             f.write(f"  设备列表：{', '.join(device_info['chiller_hosts']['names'])}\n")
-        f.write("  1. 主备机配置：\n")
-        if device_info['chiller_hosts']['count'] >= 3:
-            f.write("     - 建议采用'两主一备'或'三主两备'的运行模式\n")
-            if 'energies' in device_info['chiller_hosts']:
-                energies = device_info['chiller_hosts']['energies']
-                sorted_devices = sorted(energies.items(), key=lambda x: x[1], reverse=True)
-                if len(sorted_devices) >= 2:
-                    main_devices = [d[0] for d in sorted_devices[:2]]
-                    backup_devices = [d[0] for d in sorted_devices[2:]]
-                    f.write(f"     - {', '.join(main_devices)}能耗较高，建议作为主运行机组\n")
-                    if backup_devices:
-                        f.write(f"     - {', '.join(backup_devices)}能耗较低，可作为备用机组或低负荷时运行\n")
+        
+        # 基于历史数据分析设备运行模式
+        if 'historical_data' in device_info['chiller_hosts'] and device_info['chiller_hosts']['historical_data']:
+            hist_data = device_info['chiller_hosts']['historical_data']
+            # 按平均能耗和活跃度排序
+            device_stats = []
+            for name, stats in hist_data.items():
+                device_stats.append({
+                    'name': name,
+                    'avg_energy': stats['avg_energy'],
+                    'active_ratio': stats['active_ratio'],
+                    'total_energy': stats['total_energy']
+                })
+            device_stats.sort(key=lambda x: (x['active_ratio'], x['avg_energy']), reverse=True)
+            
+            f.write("  1. 基于历史数据的主备机配置：\n")
+            # 识别经常运行的设备（活跃度>50%）
+            active_devices = [d for d in device_stats if d['active_ratio'] > 0.5]
+            inactive_devices = [d for d in device_stats if d['active_ratio'] <= 0.5]
+            
+            if active_devices:
+                f.write(f"     - 主要运行设备（历史活跃度>50%）：\n")
+                for dev in active_devices[:min(3, len(active_devices))]:
+                    f.write(f"       * {dev['name']}: 平均能耗{dev['avg_energy']:.2f} kWh/天，活跃度{dev['active_ratio']*100:.1f}%\n")
+                f.write(f"     - 建议策略：优先开启{len(active_devices[:min(2, len(active_devices))])}台主要设备，其他作为备用\n")
+            
+            if inactive_devices:
+                f.write(f"     - 备用设备（历史活跃度≤50%）：\n")
+                for dev in inactive_devices:
+                    f.write(f"       * {dev['name']}: 平均能耗{dev['avg_energy']:.2f} kWh/天，活跃度{dev['active_ratio']*100:.1f}%\n")
+                f.write(f"     - 建议策略：仅在高峰时段或主设备故障时启用\n")
         else:
-            f.write("     - 建议采用'一主一备'的运行模式\n")
-            f.write("  2. 分时段运行：\n")
-            f.write("     - 高峰时段（8:00-18:00）：运行2-3台主机，确保制冷能力充足\n")
-            f.write("     - 平峰时段（18:00-22:00）：运行1-2台主机，降低运行成本\n")
-            f.write("     - 低峰时段（22:00-8:00）：运行1台主机或完全关闭，利用夜间低温\n")
-            f.write("  3. 负荷匹配策略：\n")
-            f.write("     - 当负荷率<30%时，关闭部分主机，仅保留1台运行\n")
-            f.write("     - 当负荷率30%-60%时，运行2台主机\n")
-            f.write("     - 当负荷率>60%时，运行3台或以上主机\n")
-            f.write("  4. 轮换运行：\n")
+            f.write("  1. 主备机配置：\n")
+            if device_info['chiller_hosts']['count'] >= 3:
+                f.write("     - 建议采用'两主一备'或'三主两备'的运行模式\n")
+            else:
+                f.write("     - 建议采用'一主一备'的运行模式\n")
+            f.write("  2. 最少设备运行策略（基于历史数据）：\n")
+            if 'historical_data' in device_info['chiller_hosts'] and device_info['chiller_hosts']['historical_data']:
+                hist_data = device_info['chiller_hosts']['historical_data']
+                # 计算历史平均总能耗
+                avg_total_energy = sum(stats['avg_energy'] for stats in hist_data.values()) / len(hist_data) if hist_data else 0
+                # 找出能耗效率最高的设备（平均能耗高但活跃度适中）
+                efficient_devices = sorted(hist_data.items(), 
+                                          key=lambda x: (x[1]['avg_energy'] / max(x[1]['active_ratio'], 0.01)), 
+                                          reverse=True)
+                
+                if efficient_devices:
+                    f.write(f"     - 历史平均总能耗：{avg_total_energy:.2f} kWh/天\n")
+                    f.write(f"     - 建议最少开启设备数：根据历史数据，通常开启{min(2, len(efficient_devices))}台即可满足需求\n")
+                    f.write(f"     - 推荐设备组合：{', '.join([d[0] for d in efficient_devices[:2]])}\n")
+            
+            f.write("  3. 分时段最少设备运行：\n")
+            f.write("     - 高峰时段（8:00-18:00）：运行1-2台主机（优先选择历史活跃度高的设备）\n")
+            f.write("     - 平峰时段（18:00-22:00）：运行1台主机，降低运行成本\n")
+            f.write("     - 低峰时段（22:00-8:00）：可关闭所有主机或仅运行1台，利用夜间低温\n")
+            f.write("  4. 负荷匹配策略（最少设备原则）：\n")
+            f.write("     - 当负荷率<30%时：关闭所有主机或仅保留1台运行\n")
+            f.write("     - 当负荷率30%-60%时：运行1台主机\n")
+            f.write("     - 当负荷率>60%时：运行2台主机（避免同时运行3台以上）\n")
+            f.write("  5. 轮换运行：\n")
             f.write("     - 定期轮换主备机，避免单台设备过度磨损\n")
             f.write("     - 建议每周轮换一次，确保设备均衡使用\n")
             
             f.write("\n二、蒸发冷系统开闭策略：\n")
-            f.write(f"  系统配置：共{device_info['evaporative_cooling']['count']}台蒸发冷设备\n")
+            f.write(f"  系统配置：共{device_info['evaporative_cooling']['count']}台蒸发冷设备（每台设备有365条历史数据记录）\n")
             if device_info['evaporative_cooling']['names']:
                 f.write(f"  设备列表：{', '.join(device_info['evaporative_cooling']['names'])}\n")
-            f.write("  1. 季节性运行：\n")
-            f.write("     - 冬季（12月-2月）：可关闭部分蒸发冷设备，利用自然低温\n")
-            f.write("     - 夏季（6月-8月）：全部开启，确保制冷效果\n")
-            f.write("     - 春秋季：根据实际温度灵活调整开启数量\n")
-            f.write("  2. 分时段运行：\n")
-            if 'energies' in device_info['evaporative_cooling']:
-                energies = device_info['evaporative_cooling']['energies']
-                active_devices = [name for name, energy in energies.items() if energy > 0]
-                inactive_devices = [name for name, energy in energies.items() if energy == 0]
+            
+            # 基于历史数据分析
+            if 'historical_data' in device_info['evaporative_cooling'] and device_info['evaporative_cooling']['historical_data']:
+                hist_data = device_info['evaporative_cooling']['historical_data']
+                device_stats = []
+                for name, stats in hist_data.items():
+                    device_stats.append({
+                        'name': name,
+                        'avg_energy': stats['avg_energy'],
+                        'active_ratio': stats['active_ratio']
+                    })
+                device_stats.sort(key=lambda x: x['active_ratio'], reverse=True)
+                
+                active_devices = [d for d in device_stats if d['active_ratio'] > 0.3]
+                inactive_devices = [d for d in device_stats if d['active_ratio'] <= 0.3]
+                
+                f.write("  1. 基于历史数据的最少设备运行策略：\n")
                 if active_devices:
-                    f.write(f"     - 白天高温时段：开启{', '.join(active_devices)}（能耗较高，制冷效果好）\n")
+                    f.write(f"     - 主要运行设备（历史活跃度>30%）：\n")
+                    for dev in active_devices[:min(3, len(active_devices))]:
+                        f.write(f"       * {dev['name']}: 平均能耗{dev['avg_energy']:.2f} kWh/天，活跃度{dev['active_ratio']*100:.1f}%\n")
+                    f.write(f"     - 建议策略：优先开启{min(2, len(active_devices))}台主要设备即可满足需求\n")
+                
                 if inactive_devices:
-                    f.write(f"     - {', '.join(inactive_devices)}能耗为0，建议检查设备状态，必要时启用\n")
-            f.write("     - 夜间低温时段：可关闭或仅开启1台，利用自然冷却\n")
-            f.write("  3. 负荷响应：\n")
-            f.write("     - 当室外温度<5℃时，可关闭所有蒸发冷设备\n")
-            f.write("     - 当室外温度5-15℃时，开启1-2台蒸发冷设备\n")
-            f.write("     - 当室外温度>15℃时，开启2-3台蒸发冷设备\n")
+                    f.write(f"     - 备用设备（历史活跃度≤30%）：\n")
+                    for dev in inactive_devices:
+                        f.write(f"       * {dev['name']}: 平均能耗{dev['avg_energy']:.2f} kWh/天，活跃度{dev['active_ratio']*100:.1f}%\n")
+                    f.write(f"     - 建议策略：仅在高温时段或主设备不足时启用\n")
+            else:
+                f.write("  1. 季节性运行：\n")
+                f.write("     - 冬季（12月-2月）：可关闭部分蒸发冷设备，利用自然低温\n")
+                f.write("     - 夏季（6月-8月）：开启1-2台主要设备即可（避免全部开启）\n")
+                f.write("     - 春秋季：根据实际温度灵活调整开启数量\n")
+            
+            f.write("  2. 分时段最少设备运行：\n")
+            f.write("     - 白天高温时段：开启1-2台主要设备（优先选择历史活跃度高的设备）\n")
+            f.write("     - 夜间低温时段：可关闭所有设备或仅开启1台，利用自然冷却\n")
+            f.write("  3. 温度响应策略（最少设备原则）：\n")
+            f.write("     - 当室外温度<5℃时：关闭所有蒸发冷设备\n")
+            f.write("     - 当室外温度5-15℃时：开启1台蒸发冷设备\n")
+            f.write("     - 当室外温度>15℃时：开启1-2台蒸发冷设备（避免同时开启3台以上）\n")
             
             f.write("\n三、循环泵系统开闭策略：\n")
-            f.write(f"  系统配置：共{device_info['circulation_pumps']['count']}台循环泵\n")
+            f.write(f"  系统配置：共{device_info['circulation_pumps']['count']}台循环泵（每台设备有365条历史数据记录）\n")
             if device_info['circulation_pumps']['names']:
                 f.write(f"  设备列表：{', '.join(device_info['circulation_pumps']['names'])}\n")
-            f.write("  1. 主泵配置：\n")
-            if 'energies' in device_info['circulation_pumps']:
-                energies = device_info['circulation_pumps']['energies']
-                total_pump_energy = sum(energies.values())
-                if total_pump_energy > 0:
-                    sorted_pumps = sorted(energies.items(), key=lambda x: x[1], reverse=True)
-                    main_pump = sorted_pumps[0]
-                    f.write(f"     - {main_pump[0]}能耗最高({main_pump[1]/total_pump_energy*100:.1f}%)，作为主循环泵\n")
-                    if len(sorted_pumps) > 1:
-                        aux_pumps = sorted_pumps[1:]
-                        aux_names = [f"{p[0]}({p[1]/total_pump_energy*100:.1f}%)" for p in aux_pumps if p[1] > 0]
-                        if aux_names:
-                            f.write(f"     - {', '.join(aux_names)}作为辅助泵\n")
-                    inactive_pumps = [name for name, energy in energies.items() if energy == 0]
+            
+            # 基于历史数据分析
+            if 'historical_data' in device_info['circulation_pumps'] and device_info['circulation_pumps']['historical_data']:
+                hist_data = device_info['circulation_pumps']['historical_data']
+                device_stats = []
+                for name, stats in hist_data.items():
+                    device_stats.append({
+                        'name': name,
+                        'avg_energy': stats['avg_energy'],
+                        'active_ratio': stats['active_ratio']
+                    })
+                device_stats.sort(key=lambda x: (x['active_ratio'], x['avg_energy']), reverse=True)
+                
+                f.write("  1. 基于历史数据的主泵配置（最少设备原则）：\n")
+                active_pumps = [d for d in device_stats if d['active_ratio'] > 0.4]
+                if active_pumps:
+                    main_pump = active_pumps[0]
+                    f.write(f"     - 主循环泵：{main_pump['name']}（历史活跃度{main_pump['active_ratio']*100:.1f}%，平均能耗{main_pump['avg_energy']:.2f} kWh/天）\n")
+                    if len(active_pumps) > 1:
+                        aux_pumps = active_pumps[1:]
+                        f.write(f"     - 辅助泵：{', '.join([p['name'] for p in aux_pumps[:1]])}（仅在高峰时段启用）\n")
+                    
+                    inactive_pumps = [d for d in device_stats if d['active_ratio'] <= 0.4]
                     if inactive_pumps:
-                        f.write(f"     - {', '.join(inactive_pumps)}能耗为0，建议检查设备状态\n")
-            f.write("  2. 分时段运行：\n")
-            f.write("     - 高峰时段：运行所有循环泵，确保系统流量充足\n")
-            f.write("     - 平峰时段：运行主泵+1台辅助泵，降低能耗\n")
+                        f.write(f"     - 备用泵：{', '.join([p['name'] for p in inactive_pumps])}（历史活跃度低，作为备用）\n")
+            else:
+                f.write("  1. 主泵配置：\n")
+                f.write("     - 选择历史活跃度最高的1台作为主循环泵\n")
+                f.write("     - 其他泵作为辅助或备用\n")
+            
+            f.write("  2. 分时段最少设备运行：\n")
+            f.write("     - 高峰时段：运行主泵+1台辅助泵（避免同时运行所有泵）\n")
+            f.write("     - 平峰时段：仅运行主泵，降低能耗\n")
             f.write("     - 低峰时段：仅运行主泵，维持基本循环\n")
-            f.write("  3. 变频控制：\n")
+            f.write("  3. 变频控制（减少设备数量）：\n")
             f.write("     - 建议采用变频控制，根据负荷自动调整泵速\n")
-            f.write("     - 低负荷时降低泵速至50-70%，可节省30-50%能耗\n")
+            f.write("     - 低负荷时降低泵速至50-70%，可节省30-50%能耗，减少开启设备数量\n")
             f.write("  4. 备用泵管理：\n")
-            f.write("     - 保持1台泵作为备用，定期切换运行\n")
-            f.write("     - 避免所有泵同时运行，造成过度循环\n")
+            f.write("     - 保持1-2台泵作为备用，定期切换运行\n")
+            f.write("     - 避免同时运行所有泵，造成过度循环和能耗浪费\n")
             
             f.write("\n四、造雪系统开闭策略：\n")
-            f.write("  1. 季节性运行：\n")
-            f.write("     - 冬季雪季（12月-3月）：根据雪场需求开启\n")
+            if 'historical_data' in device_info['snowmaking'] and device_info['snowmaking']['historical_data']:
+                hist_data = device_info['snowmaking']['historical_data']
+                for name, stats in hist_data.items():
+                    f.write(f"  设备：{name}（每台设备有365条历史数据记录）\n")
+                    f.write(f"     - 历史平均能耗：{stats['avg_energy']:.2f} kWh/天\n")
+                    f.write(f"     - 历史活跃度：{stats['active_ratio']*100:.1f}%\n")
+                    f.write(f"     - 活跃天数：{stats['active_days']}天 / {stats['total_days']}天\n")
+            
+            f.write("  1. 季节性运行（最少设备原则）：\n")
+            f.write("     - 冬季雪季（12月-3月）：根据雪场需求开启，通常1台设备即可满足需求\n")
             f.write("     - 非雪季：完全关闭，节省能耗\n")
             f.write("  2. 分时段运行：\n")
             f.write("     - 夜间造雪（22:00-6:00）：温度低，造雪效率高，优先选择\n")
             f.write("     - 白天补雪（6:00-22:00）：仅在必要时开启，避免高温时段\n")
             f.write("  3. 温度控制：\n")
-            f.write("     - 当环境温度<0℃时，开启造雪系统\n")
-            f.write("     - 当环境温度0-2℃时，根据雪质需求决定是否开启\n")
-            f.write("     - 当环境温度>2℃时，关闭造雪系统（效率低）\n")
+            f.write("     - 当环境温度<0℃时：开启造雪系统\n")
+            f.write("     - 当环境温度0-2℃时：根据雪质需求决定是否开启\n")
+            f.write("     - 当环境温度>2℃时：关闭造雪系统（效率低）\n")
             f.write("  4. 雪质管理：\n")
             f.write("     - 根据雪场雪质要求，合理安排造雪时间\n")
             f.write("     - 避免过度造雪，造成能源浪费\n")
+            f.write("     - 通常1台造雪设备即可满足雪场需求，无需同时开启多台\n")
             
             f.write("\n五、综合开闭策略：\n")
             f.write("  1. 联动控制：\n")
@@ -1665,17 +1891,17 @@ def main():
     data_file = None
     
     # 优先级1：检查是否有2025年模拟数据
-    simulated_file = "energy_data_simulated_2025.json"
+    simulated_file = "../energy_data_simulated_2025.json"
     if os.path.exists(simulated_file):
         data_file = simulated_file
         print(f"[OK] 找到模拟数据文件: {simulated_file}")
     
     # 优先级2：检查是否有实际数据文件
-    elif os.path.exists("energy_data_export_20251229_151112.json"):
-        data_file = "energy_data_export_20251229_151112.json"
+    elif os.path.exists("../energy_data_export_20251229_151112.json"):
+        data_file = "../energy_data_export_20251229_151112.json"
         print(f"[OK] 找到实际数据文件: {data_file}")
-    elif os.path.exists("energy_data_export_20251214_163709.json"):
-        data_file = "energy_data_export_20251214_163709.json"
+    elif os.path.exists("../energy_data_export_20251214_163709.json"):
+        data_file = "../energy_data_export_20251214_163709.json"
         print(f"[OK] 找到实际数据文件: {data_file}")
 
     
@@ -1773,31 +1999,31 @@ def main():
     if not model_exists:
         optimizer = optim.Adam(policy.parameters(), lr=cfg.learning_rate, eps=1e-5)
         buffer = RolloutBuffer(cfg.rollout_steps, obs_dim)
-        
+
         print("[OK] 模型初始化完成")
-        
+
         # 训练
         print("\n【步骤4】开始PPO训练...")
         num_updates = cfg.total_timesteps // cfg.rollout_steps
         global_step = 0
         state = env.reset()
-        
+
         training_rewards = []
-        
+
         for update in range(1, num_updates + 1):
             state, last_state_for_gae, last_done, rollout_reward = collect_rollout(
                 env, policy, buffer, cfg, state
             )
             global_step += cfg.rollout_steps
             training_rewards.append(rollout_reward)
-            
+
             advantages, returns = compute_gae(
                 buffer, last_state_for_gae, last_done, policy, cfg
             )
             policy_loss, value_loss, entropy = ppo_update(
                 policy, optimizer, buffer, advantages, returns, cfg
             )
-            
+
             if update % 10 == 0 or update == num_updates:
                 eval_return, _ = evaluate_policy(env, policy, cfg)
                 avg_reward = np.mean(training_rewards[-10:]) if len(training_rewards) >= 10 else np.mean(training_rewards)
@@ -1807,9 +2033,9 @@ def main():
                     f"熵 {entropy:.3f} | 平均回报 {avg_reward:.2f} | "
                     f"评估回报 {eval_return:.2f}"
                 )
-        
+
         print("[OK] 训练完成")
-        
+
         # 保存模型
         print(f"\n【步骤5】保存模型: {args.save_model}")
         torch.save(policy.state_dict(), args.save_model)
