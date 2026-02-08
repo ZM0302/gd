@@ -1,0 +1,40 @@
+============================================================
+混合训练：监督学习 + 强化学习
+============================================================
+[日志] 训练日志将保存到: results\training_log_20260208_172622.txt
+使用设备: cuda
+
+【步骤1】准备训练数据...
+从文件夹加载数据: training_data
+找到 365 个数据文件...
+成功加载 365 个样本
+[完成] 加载训练数据完成，共 365 个样本
+训练集: 292 样本
+验证集: 73 样本
+
+【步骤2】创建模型...
+[完成] 模型创建完成
+
+【步骤3】创建数据加载器...
+[完成] 数据加载器创建完成
+
+【步骤4】创建模拟环境...
+[完成] 模拟环境创建完成
+
+============================================================
+阶段1：监督学习预训练
+============================================================
+[预训练] 使用学习率: 2.50e-05（主学习率的0.5倍）
+
+============================================================
+[错误] 训练过程中发生错误: cross_entropy() got an unexpected keyword argument 'label_smoothing'
+============================================================
+Traceback (most recent call last):
+  File "hybrid_training.py", line 752, in main
+    train_supervised_pretrain(model, train_dataloader, optimizer, device, cfg.pretrain_epochs)
+  File "hybrid_training.py", line 417, in train_supervised_pretrain
+    loss, _ = compute_supervised_loss(sample_outputs, labels_constrained, device)
+  File "C:\Users\Admin\PycharmProjects\ski-project\gd\XueChangRongShuang\code\hybrid_loss.py", line 75, in compute_supervised_loss
+    fcu_loss = F.cross_entropy(fcu_logits, fcu_count, label_smoothing=label_smoothing)
+TypeError: cross_entropy() got an unexpected keyword argument 'label_smoothing'
+[日志] 训练日志已保存: results\training_log_20260208_172622.txt

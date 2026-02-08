@@ -1,0 +1,33 @@
+{
+  "supervised": {
+    "fcu_accuracy": 0.2191780821917808,
+    "chiller_accuracy": 0.410958904109589,
+    "temp_accuracy": 0.3835616438356164,
+    "cop_accuracy": 0.8493150684931506,
+    "fcu_mae": 5.677244944115207,
+    "chiller_mae": 0.7375854694679992,
+    "temp_mae": 1.6102337857980216,
+    "cop_mae": 0.27291667280174453,
+    "temp_constraint_satisfied": 1.0,
+    "cop_constraint_satisfied": 1.0,
+    "total_samples": 73
+  },
+  "reinforcement_learning": {
+    "mean_reward": 270.34736104565883,
+    "std_reward": 7.4362020574008145,
+    "mean_episode_length": 73.0,
+    "constraint_violation_rates": {
+      "fcu_count": 0.0,
+      "chiller_count": 0.0,
+      "temp": 0.0,
+      "cop": 0.17534246575342466
+    },
+    "total_episodes": 10
+  },
+  "consistency": {
+    "fcu_avg_diff": 8.651385320376043,
+    "chiller_avg_diff": 0.6220184123679383,
+    "temp_avg_diff": 0.824609397208854,
+    "cop_avg_diff": 1.8366259777382627
+  }
+}

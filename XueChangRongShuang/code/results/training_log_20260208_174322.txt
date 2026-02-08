@@ -1,0 +1,94 @@
+============================================================
+混合训练：监督学习 + 强化学习
+============================================================
+[日志] 训练日志将保存到: results\training_log_20260208_174322.txt
+使用设备: cuda
+
+【步骤1】准备训练数据...
+从文件夹加载数据: training_data
+找到 365 个数据文件...
+成功加载 365 个样本
+[完成] 加载训练数据完成，共 365 个样本
+训练集: 292 样本
+验证集: 73 样本
+
+【步骤2】创建模型...
+[完成] 模型创建完成
+
+【步骤3】创建数据加载器...
+[完成] 数据加载器创建完成
+
+【步骤4】创建模拟环境...
+[完成] 模拟环境创建完成
+
+============================================================
+阶段1：监督学习预训练
+============================================================
+[预训练] 使用学习率: 2.50e-05（主学习率的0.5倍）
+Epoch 10/300 | 平均损失: 55.9942 | 学习率: 2.50e-05
+Epoch 20/300 | 平均损失: 42.2801 | 学习率: 2.50e-05
+Epoch 30/300 | 平均损失: 34.7938 | 学习率: 2.00e-05
+Epoch 40/300 | 平均损失: 26.2500 | 学习率: 2.00e-05
+Epoch 50/300 | 平均损失: 20.6373 | 学习率: 2.00e-05
+Epoch 60/300 | 平均损失: 17.5747 | 学习率: 1.60e-05
+Epoch 70/300 | 平均损失: 12.9108 | 学习率: 1.60e-05
+Epoch 80/300 | 平均损失: 10.5256 | 学习率: 1.60e-05
+Epoch 90/300 | 平均损失: 9.3268 | 学习率: 1.28e-05
+Epoch 100/300 | 平均损失: 7.1088 | 学习率: 1.28e-05
+Epoch 110/300 | 平均损失: 7.0921 | 学习率: 1.28e-05
+Epoch 120/300 | 平均损失: 6.4957 | 学习率: 1.02e-05
+Epoch 130/300 | 平均损失: 5.4392 | 学习率: 1.02e-05
+Epoch 140/300 | 平均损失: 5.4504 | 学习率: 1.02e-05
+Epoch 150/300 | 平均损失: 5.7643 | 学习率: 8.19e-06
+Epoch 160/300 | 平均损失: 5.3671 | 学习率: 8.19e-06
+Epoch 170/300 | 平均损失: 5.5245 | 学习率: 8.19e-06
+Epoch 180/300 | 平均损失: 4.8121 | 学习率: 6.55e-06
+Epoch 190/300 | 平均损失: 4.5464 | 学习率: 6.55e-06
+Epoch 200/300 | 平均损失: 5.0106 | 学习率: 6.55e-06
+Epoch 210/300 | 平均损失: 4.8807 | 学习率: 5.24e-06
+Epoch 220/300 | 平均损失: 4.8594 | 学习率: 5.24e-06
+Epoch 230/300 | 平均损失: 4.4896 | 学习率: 5.24e-06
+Epoch 240/300 | 平均损失: 4.1960 | 学习率: 4.19e-06
+Epoch 250/300 | 平均损失: 3.9824 | 学习率: 4.19e-06
+Epoch 260/300 | 平均损失: 3.7979 | 学习率: 4.19e-06
+Epoch 270/300 | 平均损失: 3.9379 | 学习率: 3.36e-06
+Epoch 280/300 | 平均损失: 4.5250 | 学习率: 3.36e-06
+Epoch 290/300 | 平均损失: 4.2694 | 学习率: 3.36e-06
+Epoch 300/300 | 平均损失: 3.8385 | 学习率: 2.68e-06
+[预训练] 恢复主学习率: 5.00e-05
+[完成] 监督学习预训练完成
+
+============================================================
+阶段2：混合训练（监督学习 + 强化学习，动态权重调整）
+早停机制：每3轮验证一次，5轮无改进则提前结束
+============================================================
+Epoch 1/150 - 开始收集经验数据（rollout_steps=512）...
+
+============================================================
+[错误] 训练过程中发生错误: Expected more than 1 value per channel when training, got input size torch.Size([1, 384])
+============================================================
+Traceback (most recent call last):
+  File "hybrid_training.py", line 757, in main
+    train_mixed(model, train_env, optimizer, cfg, device, val_data=val_data, val_env=val_env)
+  File "hybrid_training.py", line 541, in train_mixed
+    env, model, None, cfg.ppo_config.rollout_steps, device
+  File "hybrid_training.py", line 304, in collect_rollout
+    actions, log_prob, value = model.act(state_tensor, mode='rl')
+  File "C:\Users\Admin\PycharmProjects\ski-project\gd\XueChangRongShuang\code\hybrid_network.py", line 237, in act
+    outputs = self.forward(obs, mode=mode)
+  File "C:\Users\Admin\PycharmProjects\ski-project\gd\XueChangRongShuang\code\hybrid_network.py", line 109, in forward
+    features = self.shared_encoder(obs)
+  File "C:\Users\Admin\AppData\Local\Programs\Python\Python37\lib\site-packages\torch\nn\modules\module.py", line 889, in _call_impl
+    result = self.forward(*input, **kwargs)
+  File "C:\Users\Admin\AppData\Local\Programs\Python\Python37\lib\site-packages\torch\nn\modules\container.py", line 119, in forward
+    input = module(input)
+  File "C:\Users\Admin\AppData\Local\Programs\Python\Python37\lib\site-packages\torch\nn\modules\module.py", line 889, in _call_impl
+    result = self.forward(*input, **kwargs)
+  File "C:\Users\Admin\AppData\Local\Programs\Python\Python37\lib\site-packages\torch\nn\modules\batchnorm.py", line 140, in forward
+    self.weight, self.bias, bn_training, exponential_average_factor, self.eps)
+  File "C:\Users\Admin\AppData\Local\Programs\Python\Python37\lib\site-packages\torch\nn\functional.py", line 2147, in batch_norm
+    _verify_batch_size(input.size())
+  File "C:\Users\Admin\AppData\Local\Programs\Python\Python37\lib\site-packages\torch\nn\functional.py", line 2114, in _verify_batch_size
+    raise ValueError("Expected more than 1 value per channel when training, got input size {}".format(size))
+ValueError: Expected more than 1 value per channel when training, got input size torch.Size([1, 384])
+[日志] 训练日志已保存: results\training_log_20260208_174322.txt

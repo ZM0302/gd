@@ -1,0 +1,24 @@
+{
+  "date": "2024-05-16",
+  "day_of_year": 137,
+  "is_holiday": 0,
+  "input_features_raw": {
+    "electricity_price_peak": 1.1346323829935518,
+    "electricity_price_valley": 0.3315573538519078,
+    "electricity_price_flat": 0.647979208909077,
+    "indoor_temp": -1.9715444415408276,
+    "outdoor_temp": 18.587355829833133,
+    "total_energy": 10.845426934853757,
+    "fcu_energy": 4.28549561639449,
+    "occupancy": 1330,
+    "chiller_energy": 5.501288948015785,
+    "pump_count": 12,
+    "pump_energy": 25.308006223846938
+  },
+  "labels": {
+    "fcu_count": 47,
+    "chiller_count": 2,
+    "temp": -6.919293740113698,
+    "cop": 5.139067515156983
+  }
+}

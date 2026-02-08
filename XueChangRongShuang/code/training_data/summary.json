@@ -1,0 +1,14 @@
+{
+  "metadata": {
+    "total_samples": 365,
+    "input_dim": 11,
+    "output_dim": 4,
+    "generation_date": "2026-02-08 17:00:43",
+    "date_range": {
+      "start": "2024-01-01",
+      "end": "2024-12-30"
+    },
+    "data_format": "daily_files",
+    "file_pattern": "YYYY-MM-DD.json"
+  }
+}
